@@ -1,5 +1,5 @@
 [tools]
 node = "26.14.0"
-claude = "2.1.334"
-"npm:@openai/codex" = "0.173.0"
-"npm:@fission-ai/openspec" = "2.2.0"
+claude = "2.1.337"
+"npm:@openai/codex" = "0.174.0"
+"npm:@fission-ai/openspec" = "2.3.0"
