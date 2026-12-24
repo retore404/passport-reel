@@ -17,7 +17,7 @@
     "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm knip && pnpm test"
   },
   "devDependencies": {
-    "knip": "6.56.0",
+    "knip": "6.56.2",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.0.2009",
@@ -26,5 +26,5 @@
   "engines": {
     "node": ">=24"
   },
-  "packageManager": "pnpm@12.29.0"
+  "packageManager": "pnpm@12.30.0"
 }
