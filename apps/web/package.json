@@ -32,8 +32,8 @@
     "@types/topojson-specification": "1.0.5",
     "@vitejs/plugin-react": "6.3.1",
     "typescript": "7.1.2",
-    "vite": "8.4.4",
+    "vite": "8.4.5",
     "vitest": "5.1.2",
-    "wrangler": "4.176.0"
+    "wrangler": "4.176.2"
   }
 }
