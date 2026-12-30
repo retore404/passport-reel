@@ -1,6 +1,8 @@
 import { MAP_ASPECT_RATIO } from "../map/drawWorldMap";
 import { countryName } from "../records/countryNames";
 import { type Camera, focusCameraAt, planFocusTargets, worldCamera } from "./camera";
+import type { FocusedCountry } from "./focusedCountry";
+import { easeSine, globeViewAt, planGlobeViews } from "./globeCamera";
 import type { MapLayers } from "./mapLayers";
 import type { FocusReel, Reel } from "./reel";
 import {
@@ -17,6 +19,7 @@ import {
   flipSeconds,
   type FrameState,
   frameStartTimes,
+  globeSummaryPhases,
   LIST_FADE_SECONDS,
   PAGE_TRANSITION_SECONDS,
   SUMMARY_PULL_SECONDS,
@@ -91,6 +94,7 @@ export type FrameContext = Parameters<MapLayers["draw"]>[0] &
     | "clip"
     | "roundRect"
     | "createLinearGradient"
+    | "createRadialGradient"
   > & {
     /** 文字の配置に使う。使うのは幅だけなので、テストのフェイクでも用意しやすいよう幅だけを求める。 */
     measureText: (text: string) => { readonly width: number };
@@ -653,6 +657,25 @@ function focusCamera(reel: FocusReel, layers: MapLayers, frame: FrameState): Cam
   return focusCameraAt(targets, world, frame);
 }
 
+/** コマ frame の寄せた地図を、選んだ地図の種類で画面全体に描く。 */
+function drawFocusMap(
+  ctx: FrameContext,
+  reel: FocusReel,
+  frame: FrameState,
+  layers: MapLayers,
+  visited: ReadonlySet<string>,
+  current: FocusedCountry | undefined,
+  pixelScale: number,
+) {
+  if (reel.map === "globe") {
+    const view = globeViewAt(planGlobeViews(reel.timeline.visits, layers.globeTarget), frame);
+    layers.drawGlobe(ctx, FOCUS_VIEW, view, visited, current, pixelScale);
+  } else {
+    const camera = focusCamera(reel, layers, frame);
+    layers.drawFocused(ctx, FOCUS_VIEW, camera, visited, current, pixelScale);
+  }
+}
+
 function drawVisitFrame(
   ctx: FrameContext,
   reel: FocusReel,
@@ -669,10 +692,11 @@ function drawVisitFrame(
   const phases = visitPhases(elapsed);
   const paint = easeOut(phases.paint);
   const visitedBefore = new Set(visits.slice(0, index).map((v) => v.country));
-  layers.drawFocused(
+  drawFocusMap(
     ctx,
-    FOCUS_VIEW,
-    focusCamera(reel, layers, { kind: "visit", index, elapsed }),
+    reel,
+    { kind: "visit", index, elapsed },
+    layers,
     visitedBefore,
     { code: visit.country, strength: paint, ring: phases.ring },
     pixelScale,
@@ -699,8 +723,38 @@ function drawVisitFrame(
 const MARKER_FADE_SECONDS = 0.3;
 
 /**
- * 1 か国ずつの表示のまとめのコマ。最後の国から世界全体まで引き、引き終わったら年ごとの表示のまとめと同じ地図・期間・
- * 累計・国名のページに切り替える。地図は、マーカーのある年ごとの表示の地図を重ねてフェードインし、マーカーを浮かび上がらせる。
+ * 1 か国ずつの表示のまとめの地図。最後の国から世界全体まで引き、年ごとの表示のまとめと同じ平面の地図にする。
+ * 平面では、マーカーのある年ごとの表示の地図を重ねてフェードインし、マーカーを浮かび上がらせる。
+ * 地球儀では、1 周回してから平面へ展開し、裏側にあった国も含めてすべての訪問国を見せる。
+ */
+function drawFocusSummaryMap(
+  ctx: FrameContext,
+  reel: FocusReel,
+  elapsed: number,
+  layers: MapLayers,
+  pixelScale: number,
+) {
+  const visited = new Set(reel.timeline.summary.countries);
+  const { unfold } = globeSummaryPhases(elapsed);
+  const flat =
+    reel.map === "globe"
+      ? Number(unfold === 1)
+      : easeOut(progressOf(elapsed - SUMMARY_PULL_SECONDS, MARKER_FADE_SECONDS));
+  if (reel.map === "globe" && unfold > 0 && unfold < 1) {
+    layers.drawUnfolding(ctx, FOCUS_VIEW, mapRect(), easeSine(unfold), visited);
+  } else if (flat < 1) {
+    const frame = { kind: "summary", elapsed } as const;
+    drawFocusMap(ctx, reel, frame, layers, visited, undefined, pixelScale);
+  }
+  if (flat > 0) {
+    ctx.globalAlpha = flat;
+    layers.draw(ctx, mapRect(), "summary", visited, new Set(), 1, pixelScale);
+    ctx.globalAlpha = 1;
+  }
+}
+
+/**
+ * 1 か国ずつの表示のまとめのコマ。世界全体まで引き終わったら、年ごとの表示のまとめと同じ期間・累計・国名のページに切り替える。
  */
 function drawFocusSummaryFrame(
   ctx: FrameContext,
@@ -710,24 +764,8 @@ function drawFocusSummaryFrame(
   pixelScale: number,
 ) {
   const { visits, summary } = reel.timeline;
-  const visited = new Set(summary.countries);
   const pull = easeOut(progressOf(elapsed, SUMMARY_PULL_SECONDS));
-  const markers = easeOut(progressOf(elapsed - SUMMARY_PULL_SECONDS, MARKER_FADE_SECONDS));
-  if (markers < 1) {
-    layers.drawFocused(
-      ctx,
-      FOCUS_VIEW,
-      focusCamera(reel, layers, { kind: "summary", elapsed }),
-      visited,
-      undefined,
-      pixelScale,
-    );
-  }
-  if (markers > 0) {
-    ctx.globalAlpha = markers;
-    layers.draw(ctx, mapRect(), "summary", visited, new Set(), 1, pixelScale);
-    ctx.globalAlpha = 1;
-  }
+  drawFocusSummaryMap(ctx, reel, elapsed, layers, pixelScale);
   drawFocusShades(ctx, 1 - pull);
   drawBrand(ctx);
   drawFocusYear(ctx, undefined, visits.at(-1)?.year ?? summary.lastYear, 1, 1 - pull);

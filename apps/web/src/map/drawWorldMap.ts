@@ -34,6 +34,12 @@ export const MAP_COLORS = {
   markerRing: "rgba(242, 169, 59, 0.55)",
   emphasized: "#ffd27a",
   emphasizedGlow: "rgba(255, 210, 122, 0.85)",
+  // 地球儀は球の形が見えるよう海を背景より少し明るくし、その分、未訪問の国も明るくして差を保つ
+  globeOcean: "#101a2b",
+  globeUnvisited: "#26314a",
+  globeRim: "rgba(141, 150, 170, 0.45)",
+  globeHalo: "rgba(96, 128, 190, 0.28)",
+  globeHaloEdge: "rgba(96, 128, 190, 0)",
 } as const;
 
 /**
@@ -53,10 +59,10 @@ export type WorldMapPlan = {
  * 表示する緯度の範囲。メルカトル図法は極に近づくほど無限に引き伸ばされるため上下を切る。
  * 北はグリーンランド北端まで含める。南は南極を沿岸部だけ残し、AQ を訪問済みにしたときのハイライトが見えるようにする。
  */
-const NORTH_LIMIT = 84;
-const SOUTH_LIMIT = -70;
+export const NORTH_LIMIT = 84;
+export const SOUTH_LIMIT = -70;
 
-function mercatorY(latitude: number): number {
+export function mercatorY(latitude: number): number {
   return Math.log(Math.tan(Math.PI / 4 + (latitude * Math.PI) / 360));
 }
 
@@ -144,6 +150,25 @@ export function planWorldMap(
   return { fills, markers };
 }
 
+/** マーカーの点の半径。地図の幅に比例させ、動画の高解像度でも見え方を変えない。 */
+export function markerRadius(mapWidth: number): number {
+  return Math.max(3, mapWidth / 330);
+}
+
+/** 小さな訪問国の位置を示すマーカー（輪と点）。 */
+export function drawMarker(ctx: MapContext, x: number, y: number, dotRadius: number): void {
+  ctx.beginPath();
+  ctx.arc(x, y, dotRadius * 2.2, 0, 2 * Math.PI);
+  ctx.strokeStyle = MAP_COLORS.markerRing;
+  ctx.lineWidth = dotRadius / 2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(x, y, dotRadius, 0, 2 * Math.PI);
+  ctx.fillStyle = MAP_COLORS.marker;
+  ctx.fill();
+}
+
 /**
  * 平面の世界地図を描く。
  * 後続のアニメーション・動画書き出しで「時刻 t のフレーム」を確定的に描くため、非同期処理や DOM に依存せず同期的に描き切る。
@@ -176,20 +201,10 @@ export function drawWorldMap(
     ctx.stroke();
   }
 
-  // マーカーは地図の幅に比例させ、動画の高解像度でも見え方を変えない
   const [[x0], [x1]] = mapExtent(size);
-  const dotRadius = Math.max(3, (x1 - x0) / 330);
+  const dotRadius = markerRadius(x1 - x0);
   for (const marker of plan.markers) {
-    ctx.beginPath();
-    ctx.arc(marker.x, marker.y, dotRadius * 2.2, 0, 2 * Math.PI);
-    ctx.strokeStyle = MAP_COLORS.markerRing;
-    ctx.lineWidth = dotRadius / 2;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.arc(marker.x, marker.y, dotRadius, 0, 2 * Math.PI);
-    ctx.fillStyle = MAP_COLORS.marker;
-    ctx.fill();
+    drawMarker(ctx, marker.x, marker.y, dotRadius);
   }
 }
 
@@ -237,7 +252,7 @@ export function drawEmphasizedCountries(
       ctx.fill();
     }
   }
-  const dotRadius = Math.max(3, (x1 - x0) / 330);
+  const dotRadius = markerRadius(x1 - x0);
   for (const marker of plan.markers) {
     ctx.beginPath();
     ctx.arc(marker.x, marker.y, dotRadius * 1.4, 0, 2 * Math.PI);

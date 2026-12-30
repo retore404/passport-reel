@@ -5,6 +5,9 @@ import type { Timeline } from "./timeline";
 /** 表示モード。year：年ごとに 1 コマ、focus：訪問ごとに 1 コマで地図をその国へ寄せる。 */
 export type ReelMode = "year" | "focus";
 
+/** 1 か国ずつの表示の地図の種類。globe：地球儀、flat：平面の世界地図。年ごとの表示は常に平面 */
+export type MapKind = "globe" | "flat";
+
 /**
  * 再生する内容。記録から作ったタイムラインと、まとめのコマの国名のページ分けを持つ。
  * まとめのコマの長さはページ数で決まり、ページ数は文字幅の計測で決まるため、計測した結果をここに持たせて
@@ -21,6 +24,7 @@ type YearReel = ReelBase & { readonly mode: "year" };
 
 export type FocusReel = ReelBase & {
   readonly mode: "focus";
+  readonly map: MapKind;
   /**
    * 訪問ごとの、その訪問を終えた時点の国名のタグの配置（初めて訪れた国だけ、入りきらない古い国は押し出す）。
    * 毎フレーム配置を計測し直さないよう、文字幅の計測とあわせてここで求めておく。
@@ -30,8 +34,13 @@ export type FocusReel = ReelBase & {
 
 export type Reel = YearReel | FocusReel;
 
-/** measure には、コマで国名のタグを描くのと同じフォントで測る関数を渡す。 */
-export function buildReel(timeline: Timeline, measure: Measure, mode: ReelMode = "year"): Reel {
+/** measure には、コマで国名のタグを描くのと同じフォントで測る関数を渡す。map は 1 か国ずつの表示だけで使う。 */
+export function buildReel(
+  timeline: Timeline,
+  measure: Measure,
+  mode: ReelMode = "year",
+  map: MapKind = "globe",
+): Reel {
   const summaryPages = paginateNames(timeline.summary.countries.map(countryName), measure);
   if (mode === "year") {
     return { mode, timeline, summaryPages };
@@ -43,5 +52,5 @@ export function buildReel(timeline: Timeline, measure: Measure, mode: ReelMode =
     }
     return layoutRecentTags(names, measure);
   });
-  return { mode, timeline, summaryPages, visitTags };
+  return { mode, map, timeline, summaryPages, visitTags };
 }

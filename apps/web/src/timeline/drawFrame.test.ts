@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { drawFrame, FRAME_WIDTH, type FrameContext } from "./drawFrame";
 import type { Camera } from "./camera";
-import type { FocusedCountry, MapLayers } from "./mapLayers";
-import { buildReel, type Reel } from "./reel";
+import type { GlobeView } from "../map/globe";
+import type { FocusedCountry } from "./focusedCountry";
+import type { MapLayers } from "./mapLayers";
+import { buildReel, type MapKind, type Reel } from "./reel";
 import { buildTimeline } from "./timeline";
 import { frameAt } from "./timing";
 
@@ -49,6 +51,7 @@ function createRecording() {
     clip: noop,
     roundRect: noop,
     createLinearGradient: () => ({ addColorStop: noop }),
+    createRadialGradient: () => ({ addColorStop: noop }),
     fillText: (text, x) => {
       drawn.push({ text, x, px: fontPx(), alpha: ctx.globalAlpha });
     },
@@ -60,6 +63,12 @@ function createRecording() {
     current: FocusedCountry | undefined;
     alpha: number;
   }[] = [];
+  const globes: {
+    view: GlobeView;
+    visited: string[];
+    current: FocusedCountry | undefined;
+  }[] = [];
+  const unfoldings: { progress: number; y: number; visited: string[] }[] = [];
   const layers: MapLayers = {
     draw: (_ctx, rect, key, visited, emphasized, strength) => {
       maps.push({ key, y: rect.y, visited: [...visited], emphasized: [...emphasized], strength });
@@ -75,8 +84,21 @@ function createRecording() {
         [x + 20, 320],
       ];
     },
+    drawGlobe: (_ctx, _view, view, visited, current) => {
+      globes.push({ view, visited: [...visited], current });
+    },
+    drawUnfolding: (_ctx, _view, rect, progress, visited) => {
+      unfoldings.push({ progress, y: rect.y, visited: [...visited] });
+    },
+    // どの国も同じ大きさとし、経度だけを国ごとにずらす
+    globeTarget: (country) => ({
+      longitude: country.codePointAt(0) ?? 65,
+      latitude: 30,
+      width: 0.2,
+      height: 0.2,
+    }),
   };
-  return { ctx, layers, drawn, maps, focused };
+  return { ctx, layers, drawn, maps, focused, globes, unfoldings };
 }
 
 function reelOf(records: Parameters<typeof buildTimeline>[0], pages?: string[][]): Reel {
@@ -253,12 +275,13 @@ describe("drawFrame（まとめのコマ）", () => {
 function focusReelOf(
   records: Parameters<typeof buildTimeline>[0],
   measure = (text: string) => text.length * 38,
+  map: MapKind = "flat",
 ): Reel {
   const timeline = buildTimeline(records);
   if (!timeline) {
     throw new Error("タイムラインがない");
   }
-  return buildReel(timeline, measure, "focus");
+  return buildReel(timeline, measure, "focus", map);
 }
 
 // 2016 年に韓国・台湾、2019 年にフランスと韓国（再訪）。訪問 4 件 × 1.6 秒の後にまとめ
@@ -378,5 +401,66 @@ describe("drawFrame（1 か国ずつの表示のまとめのコマ）", () => {
     // 最後の訪問のタグは引くにつれて消えていく
     expect(pageNames.length).toBeGreaterThan(0);
     expect(drawn.some((d) => d.text === "2016" && d.alpha > 0)).toBe(false);
+  });
+});
+
+describe("drawFrame（1 か国ずつの表示の地球儀）", () => {
+  const records = [
+    { year: 2016, country: "KR" },
+    { year: 2019, country: "FR" },
+    { year: 2019, country: "KR" },
+  ];
+  const globeReel = focusReelOf(records, undefined, "globe");
+  const flatReel = focusReelOf(records, undefined, "flat");
+  const summaryStart = 3 * 1.6;
+
+  test("訪問のコマは、その国を正面にした地球儀を描き、文字は平面と同じ", () => {
+    const globe = draw(globeReel, visitAt(1, 1.5));
+    expect(globe.globes).toHaveLength(1);
+    expect(globe.globes[0]?.visited).toEqual(["KR"]);
+    expect(globe.globes[0]?.current).toMatchObject({ code: "FR", strength: 1 });
+    // フェイクは FR を東経 70 度（F の文字コード）に置いている
+    expect(globe.globes[0]?.view.longitude).toBeCloseTo(70);
+    expect(globe.focused).toEqual([]);
+    expect(globe.drawn).toEqual(draw(flatReel, visitAt(1, 1.5)).drawn);
+  });
+
+  test("回転の途中は、すべての訪問国を塗った地球儀に、期間・累計・国名を重ねる", () => {
+    const { globes, unfoldings, maps, drawn } = draw(globeReel, summaryStart + 2.5);
+    expect(globes[0]).toMatchObject({ visited: ["KR", "FR"], current: undefined });
+    expect(unfoldings).toEqual([]);
+    expect(maps).toEqual([]);
+    const shown = drawn.filter((d) => d.alpha === 1).map((d) => d.text);
+    expect(shown).toEqual(
+      expect.arrayContaining(["2016", "–", "2019", "累計", "2", "大韓民国", "フランス"]),
+    );
+  });
+
+  test("展開の途中は展開だけを描き、地球儀と平面の地図を重ねない", () => {
+    const { globes, unfoldings, maps } = draw(globeReel, summaryStart + 4.6);
+    expect(unfoldings).toHaveLength(1);
+    expect(unfoldings[0]?.progress).toBeCloseTo(0.5);
+    expect(unfoldings[0]).toMatchObject({ y: 480, visited: ["KR", "FR"] });
+    expect(globes).toEqual([]);
+    expect(maps).toEqual([]);
+  });
+
+  test("展開が終わったら、年ごとの表示のまとめと同じ平面の地図で終わる", () => {
+    for (const elapsed of [5.2, 6.5]) {
+      const { globes, unfoldings, maps } = draw(globeReel, summaryStart + elapsed);
+      expect(globes).toEqual([]);
+      expect(unfoldings).toEqual([]);
+      expect(maps).toEqual([
+        { key: "summary", y: 480, visited: ["KR", "FR"], emphasized: [], strength: 1 },
+      ]);
+    }
+  });
+
+  test("平面を選ぶと、地球儀も展開も描かない", () => {
+    for (const time of [0.3, 1.5, summaryStart + 0.5, summaryStart + 2]) {
+      const { globes, unfoldings } = draw(flatReel, time);
+      expect(globes).toEqual([]);
+      expect(unfoldings).toEqual([]);
+    }
   });
 });

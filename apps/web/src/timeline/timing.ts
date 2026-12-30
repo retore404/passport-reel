@@ -35,13 +35,30 @@ const VISIT_RING_SECONDS = 0.6;
 /** 1 か国ずつの表示のまとめのコマで、最後の国から世界全体まで引く長さ。引き終わってから国名を出す */
 export const SUMMARY_PULL_SECONDS = 1;
 
+/**
+ * 地球儀のまとめのコマで、引き終わってから 1 周回す長さ、その終わりに傾きを水平へ戻す長さ、平面へ展開する長さ（秒）。
+ * 平面になってからも全訪問国を見る時間が残るよう、コマの最低の長さを平面の表示より延ばす。
+ */
+const GLOBE_SPIN_SECONDS = 3;
+const GLOBE_LEVEL_SECONDS = 1.2;
+const GLOBE_UNFOLD_SECONDS = 1.2;
+const GLOBE_SUMMARY_MIN_SECONDS = 6.5;
+/** 地球儀のまとめのコマで、回転が終わって展開を始める時刻と、展開が終わって平面の世界地図になる時刻（秒） */
+const GLOBE_UNFOLD_START = SUMMARY_PULL_SECONDS + GLOBE_SPIN_SECONDS;
+export const GLOBE_FLAT_START = GLOBE_UNFOLD_START + GLOBE_UNFOLD_SECONDS;
+
 export type FrameState =
   | { readonly kind: "year"; readonly index: number; readonly elapsed: number }
   | { readonly kind: "visit"; readonly index: number; readonly elapsed: number }
   | { readonly kind: "summary"; readonly elapsed: number };
 
+function isGlobe(reel: Reel): boolean {
+  return reel.mode === "focus" && reel.map === "globe";
+}
+
 function summaryDuration(reel: Reel): number {
-  return Math.max(SUMMARY_MIN_SECONDS, reel.summaryPages.length * SUMMARY_PAGE_SECONDS);
+  const min = isGlobe(reel) ? GLOBE_SUMMARY_MIN_SECONDS : SUMMARY_MIN_SECONDS;
+  return Math.max(min, reel.summaryPages.length * SUMMARY_PAGE_SECONDS);
 }
 
 /** まとめより前のコマ（年のコマ、または訪問のコマ）の数と、1 コマの長さ。 */
@@ -70,6 +87,7 @@ export function frameStartTimes(reel: Reel): readonly number[] {
  * コマの一覧で選んだときの移動先の時刻（年または訪問のコマ、続いてまとめのコマの国名のページごと）。
  * コマの開始時刻は前のコマからの移り変わりの最中で、選んだコマの内容が見えないため、
  * 頭の演出が終わってそのコマ（ページ）の表示がそろった時刻にする。
+ * 地球儀のまとめの最後のページは、裏側の国が隠れたまま止まらないよう、平面への展開が終わった時刻より前にはしない。
  */
 export function frameJumpTimes(reel: Reel): readonly number[] {
   const { timeline, summaryPages } = reel;
@@ -89,13 +107,14 @@ export function frameJumpTimes(reel: Reel): readonly number[] {
   const listStart = reel.mode === "year" ? 0 : SUMMARY_PULL_SECONDS;
   return [
     ...body,
-    ...summaryPages.map(
-      (_, page) =>
-        start +
-        (page === 0
+    ...summaryPages.map((_, page) => {
+      const listed =
+        page === 0
           ? listStart + LIST_FADE_SECONDS
-          : page * SUMMARY_PAGE_SECONDS + PAGE_TRANSITION_SECONDS),
-    ),
+          : page * SUMMARY_PAGE_SECONDS + PAGE_TRANSITION_SECONDS;
+      const last = page === summaryPages.length - 1;
+      return start + (isGlobe(reel) && last ? Math.max(listed, GLOBE_FLAT_START) : listed);
+    }),
   ];
 }
 
@@ -143,6 +162,29 @@ export function visitPhases(elapsed: number): VisitPhases {
     name: progressOf(elapsed, VISIT_NAME_START, VISIT_NAME_FADE_SECONDS),
     paint: progressOf(elapsed, VISIT_PAINT_START, VISIT_PAINT_SECONDS),
     ring: progressOf(elapsed, VISIT_MOVE_SECONDS - 0.1, VISIT_RING_SECONDS),
+  };
+}
+
+/** 地球儀のまとめのコマの各区間の進み具合（0〜1、イージング前）。 */
+export type GlobeSummaryPhases = {
+  /** 最後の国から地球儀全体まで引く */
+  readonly pull: number;
+  /** 1 周の回転 */
+  readonly spin: number;
+  /** 回転の終わりに、展開に備えて地球儀の傾きを水平へ戻す */
+  readonly level: number;
+  /** 平面への展開。1 なら平面の世界地図になっている */
+  readonly unfold: number;
+};
+
+export function globeSummaryPhases(elapsed: number): GlobeSummaryPhases {
+  const unfold = progressOf(elapsed, GLOBE_UNFOLD_START, GLOBE_UNFOLD_SECONDS);
+  return {
+    pull: progressOf(elapsed, 0, SUMMARY_PULL_SECONDS),
+    spin: progressOf(elapsed, SUMMARY_PULL_SECONDS, GLOBE_SPIN_SECONDS),
+    level: progressOf(elapsed, GLOBE_UNFOLD_START - GLOBE_LEVEL_SECONDS, GLOBE_LEVEL_SECONDS),
+    // 経過時間はコマの開始時刻との引き算で求めるので、展開が終わる時刻ちょうどでも丸め誤差で 1 に届かないことがある
+    unfold: unfold > 1 - 1e-6 ? 1 : unfold,
   };
 }
 

@@ -6,8 +6,8 @@ import {
   type EmphasisContext,
   MAP_COLORS,
   type MapSize,
-  mixColor,
 } from "../map/drawWorldMap";
+import type { GlobeTarget, GlobeView } from "../map/globe";
 import {
   createPlanePath,
   focusBoundsByCountry,
@@ -15,17 +15,16 @@ import {
   WORLD_PLANE,
 } from "../map/worldPlane";
 import type { Camera } from "./camera";
+import { drawFocusMarks, type FocusedCountry, withFocusEmphasis } from "./focusedCountry";
+import {
+  createGlobeMap,
+  drawGlobeMap,
+  drawUnfoldingMap,
+  type GlobeContext,
+  type GlobeMap,
+} from "./globeMap";
 
 type Rect = { readonly x: number; readonly y: number } & MapSize;
-
-/** 1 か国ずつの表示で、その訪問の国の描き方。 */
-export type FocusedCountry = {
-  readonly code: string;
-  /** 塗りの進み具合（0〜1）。0 は塗る前の色（未訪問、再訪なら訪問済み）、1 で強調色と最大の光彩 */
-  readonly strength: number;
-  /** 到着時に国の位置を示す輪の進み具合（0〜1）。0 か 1 では描かない */
-  readonly ring: number;
-};
 
 type FocusContext = EmphasisContext &
   Pick<CanvasRenderingContext2D, "translate" | "scale" | "globalAlpha">;
@@ -59,6 +58,25 @@ export type MapLayers = {
   ) => void;
   /** 国を寄せるときに収める範囲（世界座標）。地図に形状のない国は undefined */
   readonly focusBounds: (country: string) => PlaneBounds | undefined;
+  /** 1 か国ずつの表示の地球儀を、向きと大きさ globe でコマ全体（view）に描く。visited と current は drawFocused と同じ。 */
+  readonly drawGlobe: (
+    ctx: GlobeContext,
+    view: MapSize,
+    globe: GlobeView,
+    visited: ReadonlySet<string>,
+    current: FocusedCountry | undefined,
+    pixelScale: number,
+  ) => void;
+  /** 地球儀全体から、rect に置いた平面の世界地図へ展開する途中（progress は 0〜1）を、コマ全体（view）に描く。 */
+  readonly drawUnfolding: (
+    ctx: GlobeContext,
+    view: MapSize,
+    rect: Rect,
+    progress: number,
+    visited: ReadonlySet<string>,
+  ) => void;
+  /** 地球儀で国を正面に寄せるときの目標。地図に形状のない国は undefined */
+  readonly globeTarget: (country: string) => GlobeTarget | undefined;
 };
 
 /**
@@ -72,6 +90,9 @@ export function createMapLayers(countries: readonly MapCountry[]): MapLayers {
   let cachedPixelSize = "";
   const bounds = focusBoundsByCountry(countries);
   let focusShapes: FocusShapes | undefined;
+  // 地球儀の形は作るのに時間がかかるので、地球儀を最初に描くときに作る
+  let globeMap: GlobeMap | undefined;
+  const globe = () => (globeMap ??= createGlobeMap(countries));
 
   function layer(
     cacheKey: string,
@@ -133,6 +154,13 @@ export function createMapLayers(countries: readonly MapCountry[]): MapLayers {
       drawFocusedMap(ctx, focusShapes, view, camera, visited, current, focus, pixelScale);
     },
     focusBounds: (country) => bounds.get(country),
+    drawGlobe(ctx, view, globeView, visited, current, pixelScale) {
+      drawGlobeMap(ctx, globe(), view, globeView, visited, current, pixelScale);
+    },
+    drawUnfolding(ctx, view, rect, progress, visited) {
+      drawUnfoldingMap(ctx, globe(), view, rect, progress, visited);
+    },
+    globeTarget: (country) => globe().targets.get(country),
   };
 }
 
@@ -167,11 +195,6 @@ function createFocusShapes(countries: readonly MapCountry[]): FocusShapes {
     graticule: new Path2D(path(geoGraticule10()) ?? ""),
   };
 }
-
-/** 到着時の輪と、小さな国の位置を示す点の大きさ（コマの上の px）。 */
-const RING_WIDTH = 4;
-const SMALL_FOCUS_SIZE = 14;
-const FOCUS_DOT_RADIUS = 7;
 
 function drawFocusedMap(
   ctx: FocusContext,
@@ -234,7 +257,7 @@ function drawFocusedMap(
   ctx.restore();
 }
 
-/** その訪問の国を、塗る前の色から強調色へ変えながら光彩を付けて描き、到着時の輪と小さな国の点を添える。 */
+/** その訪問の国を強調し、到着時の輪と小さな国の点を添える。 */
 function drawCurrent(
   ctx: FocusContext,
   shapes: readonly FocusShape[],
@@ -245,45 +268,15 @@ function drawCurrent(
   pixelScale: number,
 ) {
   const before = visited.has(current.code) ? MAP_COLORS.visited : MAP_COLORS.unvisited;
-  ctx.save();
-  ctx.shadowColor = MAP_COLORS.emphasizedGlow;
-  // shadowBlur は座標変換の拡大縮小を受けないので、年ごとの表示と同じ大きさ（地図の幅の 1/60）に実ピクセル数を掛ける
-  ctx.shadowBlur = current.strength * (WORLD_PLANE.width / 60) * pixelScale;
-  ctx.fillStyle = mixColor(before, MAP_COLORS.emphasized, current.strength);
-  for (const shape of shapes) {
-    ctx.fill(shape.path);
-  }
-  ctx.restore();
-
-  if (!focus) {
-    return;
-  }
-  // 輪と点は、カメラが寄せる範囲（国の本体）の中心に置く
-  const [[x0, y0], [x1, y1]] = focus;
-  const cx = (x0 + x1) / 2;
-  const cy = (y0 + y1) / 2;
-  const size = Math.max(x1 - x0, y1 - y0) * k;
-  if (size < SMALL_FOCUS_SIZE) {
-    // 寄せても形が見えないほど小さな国は、年ごとの表示のマーカーと同じく点で位置を示す
-    ctx.beginPath();
-    ctx.arc(cx, cy, FOCUS_DOT_RADIUS / k, 0, 2 * Math.PI);
-    ctx.fillStyle = mixColor(MAP_COLORS.visited, MAP_COLORS.emphasized, current.strength);
-    ctx.fill();
-  }
-  if (current.ring > 0 && current.ring < 1) {
-    ctx.save();
-    ctx.globalAlpha = 1 - current.ring;
-    ctx.beginPath();
-    ctx.arc(
-      cx,
-      cy,
-      ((Math.max(size, SMALL_FOCUS_SIZE) / 2 + 6) / k) * (1 + current.ring * 0.6),
-      0,
-      2 * Math.PI,
-    );
-    ctx.strokeStyle = MAP_COLORS.emphasizedGlow;
-    ctx.lineWidth = RING_WIDTH / k;
-    ctx.stroke();
-    ctx.restore();
+  withFocusEmphasis(ctx, before, current, pixelScale, () => {
+    for (const shape of shapes) {
+      ctx.fill(shape.path);
+    }
+  });
+  if (focus) {
+    // 輪と点は、カメラが寄せる範囲（国の本体）の中心に置く
+    const [[x0, y0], [x1, y1]] = focus;
+    const size = Math.max(x1 - x0, y1 - y0) * k;
+    drawFocusMarks(ctx, [(x0 + x1) / 2, (y0 + y1) / 2], size, current, k);
   }
 }

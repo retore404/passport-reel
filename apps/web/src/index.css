@@ -693,6 +693,8 @@ select.control {
 
 .panel-mode {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 0 16px 8px;
 }
 

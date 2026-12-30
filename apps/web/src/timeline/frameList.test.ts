@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { currentFrameListIndex, frameListItems } from "./frameList";
-import type { Reel } from "./reel";
+import type { MapKind, Reel } from "./reel";
 import { buildTimeline } from "./timeline";
 import { frameAt, frameJumpTimes } from "./timing";
 
@@ -68,7 +68,7 @@ describe("currentFrameListIndex", () => {
 
 describe("1 か国ずつの表示のコマの一覧", () => {
   /** 2016 年に韓国・台湾、2019 年にフランスと韓国（再訪）。 */
-  function focusReel(pages: readonly (readonly string[])[]): Reel {
+  function focusReel(pages: readonly (readonly string[])[], map: MapKind = "flat"): Reel {
     const timeline = buildTimeline([
       { year: 2016, country: "KR" },
       { year: 2016, country: "TW" },
@@ -78,7 +78,7 @@ describe("1 か国ずつの表示のコマの一覧", () => {
     if (!timeline) {
       throw new Error("タイムラインがない");
     }
-    return { mode: "focus", timeline, summaryPages: pages, visitTags: [] };
+    return { mode: "focus", map, timeline, summaryPages: pages, visitTags: [] };
   }
 
   test("訪問ごとに「#連番 国名」と年を示し、再訪は番号なしで再訪の印を付ける", () => {
@@ -92,12 +92,20 @@ describe("1 か国ずつの表示のコマの一覧", () => {
     ]);
   });
 
-  test("移動先はコマの一覧の移動先の時刻で、そこではその項目が表示中になる", () => {
-    const reel = focusReel([["韓国", "台湾"], ["フランス"]]);
-    const items = frameListItems(reel);
-    expect(items.map((item) => item.time)).toEqual(frameJumpTimes(reel));
-    items.forEach((item, index) => {
-      expect(currentFrameListIndex(reel, frameAt(reel, item.time))).toBe(index);
-    });
-  });
+  test.each([
+    { map: "flat", pages: [["韓国", "台湾"], ["フランス"]] },
+    { map: "globe", pages: [["韓国", "台湾", "フランス"]] },
+    { map: "globe", pages: [["韓国", "台湾"], ["フランス"]] },
+    { map: "globe", pages: [["韓国"], ["台湾"], ["フランス"]] },
+  ] as const)(
+    "移動先はコマの一覧の移動先の時刻で、そこではその項目が表示中になる（$map、$pages.length ページ）",
+    ({ map, pages }) => {
+      const reel = focusReel(pages, map);
+      const items = frameListItems(reel);
+      expect(items.map((item) => item.time)).toEqual(frameJumpTimes(reel));
+      items.forEach((item, index) => {
+        expect(currentFrameListIndex(reel, frameAt(reel, item.time))).toBe(index);
+      });
+    },
+  );
 });

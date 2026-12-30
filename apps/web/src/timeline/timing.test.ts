@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { Reel } from "./reel";
+import type { MapKind, Reel } from "./reel";
 import { buildTimeline, type Timeline } from "./timeline";
 import {
   EMPHASIS_SECONDS,
@@ -7,6 +7,8 @@ import {
   frameAt,
   frameJumpTimes,
   frameStartTimes,
+  GLOBE_FLAT_START,
+  globeSummaryPhases,
   LIST_FADE_SECONDS,
   PAGE_TRANSITION_SECONDS,
   SUMMARY_PULL_SECONDS,
@@ -156,7 +158,7 @@ describe("summaryPageAt", () => {
 });
 
 /** 訪問が 5 件（うち 1 件は再訪）の 1 か国ずつの表示。まとめの国名は pages ページに分かれているものとする。 */
-function fiveVisits(pages = 1): Reel {
+function fiveVisits(pages = 1, map: MapKind = "flat"): Reel {
   const timeline = timelineOf([
     { year: 2016, country: "KR" },
     { year: 2016, country: "TW" },
@@ -166,6 +168,7 @@ function fiveVisits(pages = 1): Reel {
   ]);
   return {
     mode: "focus",
+    map,
     timeline,
     summaryPages: Array.from({ length: pages }, () => ["韓国"]),
     visitTags: [],
@@ -220,6 +223,43 @@ describe("1 か国ずつの表示のタイミング", () => {
       const frame = frameAt(reel, time);
       expect(frame.kind === "summary" && summaryPageAt(reel, frame.elapsed).page).toBe(page);
     });
+  });
+});
+
+describe("地球儀のまとめのタイミング", () => {
+  test("まとめは最低 6.5 秒で、訪問 5 件・1 ページなら 14.5 秒になる", () => {
+    expect(totalDuration(fiveVisits(1, "globe"))).toBeCloseTo(14.5);
+    expect(totalDuration(fiveVisits(2, "globe"))).toBeCloseTo(14.5);
+  });
+
+  test("国名のページの分が 6.5 秒を超えれば平面と同じ長さ", () => {
+    expect(totalDuration(fiveVisits(3, "globe"))).toBeCloseTo(15.5);
+  });
+
+  test("引き、1 周の回転、展開の順に、途切れず重ならずに進む", () => {
+    expect(globeSummaryPhases(0)).toEqual({ pull: 0, spin: 0, level: 0, unfold: 0 });
+    expect(globeSummaryPhases(1)).toEqual({ pull: 1, spin: 0, level: 0, unfold: 0 });
+    expect(globeSummaryPhases(4)).toEqual({ pull: 1, spin: 1, level: 1, unfold: 0 });
+    expect(globeSummaryPhases(GLOBE_FLAT_START)).toEqual({ pull: 1, spin: 1, level: 1, unfold: 1 });
+    const spinning = globeSummaryPhases(3.4);
+    expect(spinning.spin).toBeCloseTo(0.8);
+    expect(spinning.level).toBeCloseTo(0.5);
+  });
+
+  test("まとめの最後のページの移動先は、平面への展開が終わった時刻", () => {
+    for (const pages of [1, 2]) {
+      const reel = fiveVisits(pages, "globe");
+      const last = frameJumpTimes(reel).at(-1) ?? 0;
+      expect(last).toBeCloseTo(8 + GLOBE_FLAT_START);
+      expect(globeSummaryPhases(frameAt(reel, last).elapsed).unfold).toBe(1);
+    }
+  });
+
+  test("最後のページの国名が展開より後にそろうなら、国名がそろった時刻へ移動する", () => {
+    const jumps = frameJumpTimes(fiveVisits(3, "globe")).slice(5);
+    expect(jumps[0]).toBeCloseTo(8 + SUMMARY_PULL_SECONDS + LIST_FADE_SECONDS);
+    expect(jumps[1]).toBeCloseTo(8 + 2.5 + PAGE_TRANSITION_SECONDS);
+    expect(jumps[2]).toBeCloseTo(8 + 5 + PAGE_TRANSITION_SECONDS);
   });
 });
 
