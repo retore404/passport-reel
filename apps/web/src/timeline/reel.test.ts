@@ -41,4 +41,18 @@ describe("buildReel", () => {
     expect(focus.mode).toBe("focus");
     expect(focus.summaryPages).toEqual(buildReel(timeline, measure).summaryPages);
   });
+
+  test("1 か国ずつの表示では地図の種類を指定でき、地図以外の内容は同じ", () => {
+    const timeline = timelineOf([
+      { year: 2016, country: "JP" },
+      { year: 2024, country: "FR" },
+    ]);
+    const measure = (text: string) => text.length * 38;
+    const globe = buildReel(timeline, measure, "focus", "globe");
+    const flat = buildReel(timeline, measure, "focus", "flat");
+    expect(globe).toMatchObject({ mode: "focus", map: "globe" });
+    expect(flat).toMatchObject({ mode: "focus", map: "flat" });
+    expect({ ...globe, map: "flat" }).toEqual(flat);
+    expect(buildReel(timeline, measure, "year")).not.toHaveProperty("map");
+  });
 });

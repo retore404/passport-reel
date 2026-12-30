@@ -7,7 +7,7 @@ import type { VisitRecord } from "../records/visitRecords";
 import { createNameTagMeasure, drawFrame, FRAME_HEIGHT, FRAME_WIDTH } from "./drawFrame";
 import { currentFrameListIndex, frameListItems } from "./frameList";
 import { createMapLayers } from "./mapLayers";
-import { buildReel, type Reel, type ReelMode } from "./reel";
+import { buildReel, type MapKind, type Reel, type ReelMode } from "./reel";
 import { buildTimeline, type Timeline } from "./timeline";
 import { Sheet } from "../Sheet";
 import { formatTime, frameAt, totalDuration } from "./timing";
@@ -43,7 +43,12 @@ function TimelinePlayer({
   // まとめのページ分けは文字幅の計測が要るので、タイムラインが変わったときだけ作り直す
   // プレビューを開くたびに 1 か国ずつの表示から始める（選んだモードは保存しない）
   const [mode, setMode] = useState<ReelMode>("focus");
-  const reel = useMemo(() => buildReel(timeline, createNameTagMeasure(), mode), [timeline, mode]);
+  // 地図の種類は 1 か国ずつの表示だけで使う。年ごとの表示へ切り替えて戻したときに同じ種類になるよう、モードとは別に持つ
+  const [map, setMap] = useState<MapKind>("globe");
+  const reel = useMemo(
+    () => buildReel(timeline, createNameTagMeasure(), mode, map),
+    [timeline, mode, map],
+  );
   const duration = totalDuration(reel);
   const playback = usePlayback(duration);
   const frame = frameAt(reel, playback.time);
@@ -51,17 +56,37 @@ function TimelinePlayer({
   const videoExport = useVideoExport(reel);
   const [exportSheetOpen, setExportSheetOpen] = useState(false);
   const { cancel } = videoExport;
-  // 切り替えたら停止して最初のコマに戻す。書き出しの完了表示は前のモードの動画なので、書き出す前の状態に戻す
-  function changeMode(next: ReelMode) {
-    if (next === mode) {
-      return;
-    }
-    setMode(next);
+  // 切り替えたら停止して最初のコマに戻す。書き出しの完了表示は切り替える前の動画なので、書き出す前の状態に戻す
+  function resetForSwitch() {
     playback.reset();
     videoExport.reset();
   }
+  const exporting = isExporting(videoExport.state);
   const modeSwitch = (
-    <ModeSwitch mode={mode} disabled={isExporting(videoExport.state)} onChange={changeMode} />
+    <>
+      <OptionSwitch
+        label="表示モード"
+        options={MODES}
+        value={mode}
+        disabled={exporting}
+        onChange={(next) => {
+          setMode(next);
+          resetForSwitch();
+        }}
+      />
+      {mode === "focus" && (
+        <OptionSwitch
+          label="地図の種類"
+          options={MAP_KINDS}
+          value={map}
+          disabled={exporting}
+          onChange={(next) => {
+            setMap(next);
+            resetForSwitch();
+          }}
+        />
+      )}
+    </>
   );
   // 書き出し中にシートを閉じたら、見えないところで重い処理を続けないよう書き出しをキャンセルする
   const closeExportSheet = useCallback(() => {
@@ -149,40 +174,64 @@ function TimelinePlayer({
   );
 }
 
-/** 既定の「1 か国ずつ」を左（先頭）に置く。 */
-const MODES: readonly { readonly id: ReelMode; readonly label: string }[] = [
+type Option<Id extends string> = { readonly id: Id; readonly label: string };
+
+/** 既定の「1 か国ずつ」「地球儀」を左（先頭）に置く。 */
+const MODES: readonly Option<ReelMode>[] = [
   { id: "focus", label: "1 か国ずつ" },
   { id: "year", label: "年ごと" },
 ];
+const MAP_KINDS: readonly Option<MapKind>[] = [
+  { id: "globe", label: "地球儀" },
+  { id: "flat", label: "平面" },
+];
 
 /**
- * 表示モードの切り替え。上部バーの「記録／プレビュー」の切り替えと同じ見た目にする。
+ * 表示モードと地図の種類の切り替え。上部バーの「記録／プレビュー」の切り替えと同じ見た目にする。
  * fieldset でボタンをまとめ、disabled で中のボタンをまとめて押せなくする（書き出し中）。
+ * onChange は、選択中のものを押したときは呼ばない。
  */
-function ModeSwitch({
-  mode,
+function OptionSwitch<Id extends string>({
+  label: switchLabel,
+  options,
+  value,
   disabled,
   onChange,
 }: {
-  readonly mode: ReelMode;
+  readonly label: string;
+  readonly options: readonly Option<Id>[];
+  readonly value: Id;
   readonly disabled: boolean;
-  readonly onChange: (mode: ReelMode) => void;
+  readonly onChange: (id: Id) => void;
 }) {
   return (
-    <fieldset className="view-switch mode-switch" aria-label="表示モード" disabled={disabled}>
-      {MODES.map(({ id, label }) => (
+    <fieldset className="view-switch mode-switch" aria-label={switchLabel} disabled={disabled}>
+      {options.map(({ id, label }) => (
         <button
           key={id}
           type="button"
           className="view-switch-button"
-          aria-pressed={mode === id}
-          onClick={() => onChange(id)}
+          aria-pressed={value === id}
+          onClick={() => {
+            if (id !== value) {
+              onChange(id);
+            }
+          }}
         >
           {label}
         </button>
       ))}
     </fieldset>
   );
+}
+
+function canvasDescription(reel: Reel): string {
+  if (reel.mode === "year") {
+    return "訪問した国を年ごとに積み上げていくアニメーション";
+  }
+  return reel.map === "globe"
+    ? "訪問した国を 1 か国ずつ順に地球儀を回して見せるアニメーション"
+    : "訪問した国を 1 か国ずつ順に地図で寄せて見せるアニメーション";
 }
 
 /** 9:16 を保って領域に収まる最大の大きさで、時刻 time のコマを描く。 */
@@ -243,9 +292,7 @@ function FrameCanvas({ reel, time }: { readonly reel: Reel; readonly time: numbe
         className="preview-canvas"
         style={{ width: cssWidth, height: (cssWidth * FRAME_HEIGHT) / FRAME_WIDTH }}
       >
-        {reel.mode === "year"
-          ? "訪問した国を年ごとに積み上げていくアニメーション"
-          : "訪問した国を 1 か国ずつ順に地図で寄せて見せるアニメーション"}
+        {canvasDescription(reel)}
       </canvas>
     </div>
   );

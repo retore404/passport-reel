@@ -17,9 +17,9 @@ export type Camera = {
 };
 
 /** 寄せた国を置くコマの上の位置。国名と国数の上に国が来るよう、中央より少し上にする。 */
-const FOCUS_ANCHOR = { sx: 540, sy: 820 } as const;
+export const FOCUS_ANCHOR = { sx: 540, sy: 820 } as const;
 /** 寄せた国の外接矩形を収める枠（コマの上の大きさ）と、その枠に対して国が占める割合。 */
-const FOCUS_BOX = { width: 900, height: 600, fill: 0.6 } as const;
+export const FOCUS_BOX = { width: 900, height: 600, fill: 0.6 } as const;
 /** 拡大率の範囲。小さな国でも寄りすぎて周りが分からなくならず、大きな国でも寄った感じが出るようにする。 */
 export const MIN_FOCUS_ZOOM = 1.8;
 export const MAX_FOCUS_ZOOM = 16;
@@ -84,7 +84,7 @@ export function planFocusTargets(
   return targets;
 }
 
-function easeInOut(x: number): number {
+export function easeInOut(x: number): number {
   return x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2;
 }
 

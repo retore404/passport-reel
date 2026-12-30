@@ -16,7 +16,8 @@ export function createPlanePath(): ReturnType<typeof geoPath> {
   return geoPath(createProjection(WORLD_PLANE));
 }
 
-function polygonsOf(countryFeature: Feature): Feature[] {
+/** 国の形状を、ポリゴンごとの形状に分ける。 */
+export function polygonsOf(countryFeature: Feature): Feature[] {
   const { geometry } = countryFeature;
   if (geometry.type !== "MultiPolygon") {
     return [countryFeature];
